@@ -1,55 +1,199 @@
-"""Optional, opt-in verification of runtime scene metadata."""
+"""Run the optional metadata probe against an explicitly trusted synthetic scene."""
 
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 
-def inspect_scene(source, executable, report):
+_TIMEOUT_SECONDS = 60
+_BLENDER_THREADS = 2
+_MAX_BLEND_BYTES = 256 * 1024 * 1024
+_MAX_OBSERVATION_BYTES = 16 * 1024
+_RELEASE_PATTERN = re.compile(r"([0-9]{1,10})\.([0-9]{1,10})(?:\.([0-9]{1,10}))?")
+
+
+def _trusted_blend(source, main):
     if not source.is_dir():
         raise ValueError("--blender requires an unpacked, trusted synthetic directory")
-    checks = {item["kind"]: item for item in report["checks"]}
-    main = checks["main_blend"]
-    if main["status"] not in {"verified", "found_unverified"} or main["location"] != "package":
+    if main.get("status") not in {"verified", "found_unverified"} or main.get("location") != "package":
         raise ValueError("The trusted main blend must exist inside the package and pass any declared checksum")
+
     root = source.resolve()
-    blend = root / main["resolved_path"]
-    if root not in blend.resolve(strict=True).parents or blend.resolve() != blend:
+    path = main.get("resolved_path", "")
+    relative = Path(path)
+    if relative.anchor or ".." in relative.parts or "\\" in path or ":" in path:
         raise ValueError("The main blend must be a regular in-package file without symlinks")
-    script = Path(__file__).with_name("blender_probe.py").resolve()
-    command = [executable, "--background", "--factory-startup", "--disable-autoexec", str(blend),
-               "--python-exit-code", "7", "--python", str(script), "--", str(blend)]
+    if relative.suffix.lower() != ".blend":
+        raise ValueError("The main blend must have a .blend extension")
+    blend = root / relative
+    actual = blend.resolve(strict=True)
+    if actual != blend or root not in actual.parents or not actual.is_file():
+        raise ValueError("The main blend must be a regular in-package file without symlinks")
+    if actual.stat().st_size > _MAX_BLEND_BYTES:
+        raise ValueError(f"The main blend exceeds the probe's {_MAX_BLEND_BYTES}-byte size limit")
+    return root, actual
+
+
+def _blender_executable(executable):
+    executable = os.fspath(executable)
+    if os.path.dirname(executable):
+        candidates = [os.path.abspath(executable)]
+    else:
+        candidates = [
+            os.path.join(directory, executable)
+            for directory in os.get_exec_path()
+            if os.path.isabs(directory)
+        ]
+    for candidate in candidates:
+        found = shutil.which(candidate)
+        if found is None:
+            continue
+        binary = Path(found).resolve()
+        with binary.open("rb") as stream:
+            has_shebang = stream.read(2) == b"#!"
+        if has_shebang or (os.name == "nt" and binary.suffix.lower() != ".exe"):
+            raise ValueError("Select the native Blender executable instead of a script or launcher")
+        return binary
+    raise ValueError("Blender executable was not found. Pass the path to your local Blender binary.")
+
+
+def _temporary_parent(root):
+    configured = tempfile.tempdir or next(
+        (os.environ[name] for name in ("TMPDIR", "TEMP", "TMP") if os.environ.get(name)), None
+    )
+    if configured:
+        parent = Path(os.fsdecode(configured)).resolve()
+        if parent == root or root in parent.parents:
+            raise ValueError("Choose a temporary directory outside the delivery to use --blender")
+    parent = Path(tempfile.gettempdir()).resolve()
+    if parent == root or root in parent.parents:
+        raise ValueError("Choose a temporary directory outside the delivery to use --blender")
+    return parent
+
+
+def _probe_environment(work):
+    env = {
+        key: value for key, value in os.environ.items()
+        if not key.upper().startswith(("BLENDER_USER_", "BLENDER_SYSTEM_", "PYTHON"))
+    }
+    for kind in ("RESOURCES", "CONFIG", "SCRIPTS", "DATAFILES", "EXTENSIONS"):
+        directory = work / kind.lower()
+        directory.mkdir()
+        env[f"BLENDER_USER_{kind}"] = str(directory)
+    env.update(TMPDIR=str(work), TEMP=str(work), TMP=str(work))
+    return env
+
+
+def _observed_version(data, name):
+    values = data.get(name)
+    if (
+        not isinstance(values, list) or len(values) != 3
+        or any(type(part) is not int or not 0 <= part <= 65535 for part in values)
+        or values[0] == 0
+    ):
+        raise ValueError(f"Invalid Blender observation for {name}")
+    return values
+
+
+def _read_observation(result):
     try:
-        proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90)
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("Blender exceeded the 90-second inspection limit") from exc
-    records = [line[len(b"BLENDRECEIPT_SCENE "):] for line in proc.stdout.splitlines()
-               if line.startswith(b"BLENDRECEIPT_SCENE ")]
-    if proc.returncode or len(records) != 1:
-        raise ValueError(f"Blender did not return a scene observation (exit {proc.returncode})")
-    data = json.loads(records[0])
-    if not isinstance(data, dict) or not isinstance(data.get("scene"), str):
+        with result.open("rb") as stream:
+            raw = stream.read(_MAX_OBSERVATION_BYTES + 1)
+    except FileNotFoundError as error:
+        raise ValueError("Blender finished without a scene observation") from error
+    if len(raw) > _MAX_OBSERVATION_BYTES:
+        raise ValueError("Blender scene observation exceeds its size limit")
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("Invalid Blender scene observation") from error
+    if not isinstance(data, dict) or not isinstance(data.get("scene"), str) or not data["scene"]:
         raise ValueError("Invalid Blender scene observation")
-    version = data.get("file_version")
-    if not isinstance(version, list) or len(version) != 3 or any(type(v) is not int for v in version):
-        raise ValueError("Invalid Blender file version observation")
     camera = data.get("camera")
     if "camera" not in data or (camera is not None and not isinstance(camera, str)):
         raise ValueError("Invalid Blender camera observation")
+    limits = data.get("limits")
+    if (
+        not isinstance(limits, dict) or set(limits) != {"cpu_seconds", "address_space_bytes"}
+        or any(value is not None and (type(value) is not int or value < 0) for value in limits.values())
+    ):
+        raise ValueError("Invalid Blender resource limit observation")
+    file_version = _observed_version(data, "file_version")
+    runtime_version = _observed_version(data, "runtime_version")
+    return {
+        "status": "completed",
+        "scene": data["scene"],
+        "active_camera": camera,
+        "file_version": ".".join(map(str, file_version[:2])),
+        "file_subversion": file_version[2],
+        "runtime_version": ".".join(map(str, runtime_version)),
+        "limits": dict(
+            limits, wall_seconds=_TIMEOUT_SECONDS, blender_threads=_BLENDER_THREADS,
+            max_blend_bytes=_MAX_BLEND_BYTES, max_observation_bytes=_MAX_OBSERVATION_BYTES,
+        ),
+    }
 
-    report["scene"] = data["scene"]
-    active = checks["camera"]
-    active.update(observed=camera, evidence=f"Active camera in scene {data['scene']!r}: {camera!r}",
-                  status="verified" if active["declared"] == camera else "mismatch")
-    saved = checks["blender_version"]
-    major_minor = f"{version[0]}.{version[1]}"
-    release = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", saved["declared"])
+
+def _update_version_check(check, observation):
+    release = _RELEASE_PATTERN.fullmatch(check["declared"])
+    major_minor = observation["file_version"]
     status = "found_unverified"
-    if release and (int(release[1]), int(release[2])) != tuple(version[:2]):
-        status = "mismatch"
-    elif release and release[3] is None:
-        status = "verified"
-    saved.update(status=status, observed=major_minor, file_subversion=version[2],
-                 evidence=f"Saved file format {major_minor}, subversion {version[2]}. "
-                          "The file format records major/minor; release patch is unknown.")
+    if release:
+        declared = f"{int(release[1])}.{int(release[2])}"
+        if declared != major_minor:
+            status = "mismatch"
+        elif release[3] is None:
+            status = "verified"
+    subversion = observation["file_subversion"]
+    check.update(
+        status=status, observed=major_minor, file_subversion=subversion,
+        evidence=f"Saved file format {major_minor}, internal subversion {subversion}. "
+                 "The release patch remains unknown.",
+    )
+
+
+def inspect_scene(source, executable, report):
+    """Attach verified observations for a user-selected, trusted synthetic .blend."""
+    checks = {item["kind"]: item for item in report["checks"]}
+    root, blend = _trusted_blend(source, checks.get("main_blend", {}))
+    binary = _blender_executable(executable)
+    script = Path(__file__).with_name("blender_probe.py").resolve()
+    with tempfile.TemporaryDirectory(prefix="blendreceipt-probe-", dir=_temporary_parent(root)) as tmp:
+        work = Path(tmp)
+        result = work / "observation.json"
+        command = [
+            str(binary), "--background", "--factory-startup", "--disable-autoexec",
+            "--threads", str(_BLENDER_THREADS), "--python-exit-code", "7",
+            "--python", str(script), "--", str(blend), str(result),
+        ]
+        try:
+            completed = subprocess.run(
+                command, cwd=work, env=_probe_environment(work), check=False,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(f"Blender exceeded the {_TIMEOUT_SECONDS}-second inspection limit") from error
+        if completed.returncode:
+            raise ValueError(
+                f"Blender could not inspect the trusted scene (exit {completed.returncode}). "
+                "Check that Blender 3.6 or newer supports the file and try a smaller synthetic scene."
+            )
+        observation = _read_observation(result)
+
+    report["probe"] = observation
+    report["scene"] = observation["scene"]
+    active = checks.get("camera")
+    if active and isinstance(active.get("declared"), str):
+        camera = observation["active_camera"]
+        active.update(
+            observed=camera, status="verified" if active["declared"] == camera else "mismatch",
+            evidence=f"Active camera in scene {observation['scene']!r}: {camera!r}",
+        )
+    saved = checks.get("blender_version")
+    if saved and isinstance(saved.get("declared"), str):
+        _update_version_check(saved, observation)

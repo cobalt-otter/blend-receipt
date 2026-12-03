@@ -1,0 +1,51 @@
+"""Receipt comparison preserves duplicates and identifies metadata-only differences."""
+
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from blendreceipt.compare import compare_receipts
+
+
+class CompareTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.row = {"kind": "texture", "owner": "scene.blend", "path": "//coat.png",
+                    "status": "verified", "location": "package", "actual_sha256": "1" * 64}
+        self.doc = {"receipt_version": 1, "schema_version": 2, "checks": [self.row],
+                    "inventory_completeness": "complete", "warnings": []}
+
+    def compare(self, a, b):
+        paths = [self.root / n for n in ("before.json", "after.json")]
+        for path, doc in zip(paths, (a, b)):
+            path.write_text(json.dumps(doc), encoding="utf-8")
+        return compare_receipts(*paths)
+
+    def test_duplicate_keys_pair_exact_rows_before_changes(self):
+        other = dict(self.row, actual_sha256="2" * 64)
+        new = dict(self.row, actual_sha256="3" * 64)
+        before = dict(self.doc, checks=[other, self.row, self.row])
+        after = dict(self.doc, checks=[new, self.row, other])
+        difference = self.compare(before, after)
+        self.assertEqual(difference["unchanged_count"], 2)
+        self.assertEqual(difference["changed"], [{"before": self.row, "after": new}])
+        self.assertEqual(difference["added"] + difference["removed"], [])
+
+    def test_owner_change_and_incomplete_inventory(self):
+        after = copy.deepcopy(self.doc)
+        after["checks"][0]["owner"] = "library.blend"
+        after["inventory_completeness"] = "partial"
+        diff = self.compare(self.doc, after)
+        self.assertEqual(diff["added"], after["checks"])
+        self.assertEqual(diff["removed"], self.doc["checks"])
+        self.assertEqual(diff["metadata_changes"]["inventory_completeness"]["after"], "partial")
+
+    def test_malformed_file_returns_a_useful_input_error(self):
+        for doc in ({}, {"schema_version": 2, "checks": [dict(self.row, owner=[])]},
+                    {"schema_version": 2, "checks": [] , "receipt_version": 18}):
+            with self.subTest(doc=doc), self.assertRaises(ValueError):
+                self.compare(doc, self.doc)

@@ -1,21 +1,102 @@
-name: Offline CLI acceptance
+name: Release gates
 on: [push, pull_request]
 permissions:
   contents: read
+
 jobs:
-  acceptance:
+  cli:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - {os: ubuntu-24.04, python: "3.9"}
           - {os: ubuntu-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.13"}
           - {os: macos-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
-      - run: python examples/make_fixtures.py examples/generated
-      - run: python -m blendreceipt examples/generated/complete.zip --json receipt.json --html receipt.html
+      - run: python -m blendreceipt --version
+
+  viewer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Test real Tk window and report in headless Chrome
+        env:
+          BLENDRECEIPT_TEST_TK: "1"
+          BLENDRECEIPT_TEST_BROWSER: "1"
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-tk xvfb xauth
+          xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p test_viewer.py -v
+          /usr/bin/python3 -m unittest discover -s tests -p test_browser.py -v
+
+  blender:
+    uses: ./.github/workflows/blender.yml
+
+  distribution:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.13"
+      - run: python tools/check_release.py --online
+      - run: python -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r requirements/build.txt
+      - run: python tools/build_dist.py dist
+      - name: Install wheel and exercise the console command away from the checkout
+        shell: bash
+        run: |
+          python -m pip install --no-deps dist/*.whl
+          python examples/make_fixtures.py "$RUNNER_TEMP/demo"
+          cd "$RUNNER_TEMP"
+          blendreceipt --version
+          blendreceipt prepare demo/complete --output sender.zip
+          blendreceipt verify sender.zip --json receipt.json --html receipt.html --csv receipt.csv
+          blendreceipt diff receipt.json receipt.json
+          python -m pip check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-distributions
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [cli, viewer, blender, distribution]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release v1.0.0]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-distributions
+          path: dist
+      - name: Publish annotated tag and verified release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tag=v1.0.0
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git cat-file -t "$tag")" = tag
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git -c user.name='BlendReceipt releases' -c user.email='github-actions[bot]@users.noreply.github.com' tag -a "$tag" -m "BlendReceipt 1.0.0"
+            git push origin "refs/tags/$tag"
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" dist/* --verify-tag --title "BlendReceipt 1.0.0" --notes-file docs/RELEASE-1.0.md
+          fi
+          gh release view "$tag" --json tagName,isDraft,assets,url

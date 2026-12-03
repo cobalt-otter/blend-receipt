@@ -1,146 +1,70 @@
-"""Verify delivery claims and package assets using the v1 JSON inventories."""
+"""Verify declared assets and produce an offline BlendReceipt report."""
 
 import hashlib
-import json
-import re
 
+from .inventory import load_delivery
 from .package import open_package
 
 
-MANIFEST_NAME = "blendreceipt.json"
-SCHEMA_VERSION = 1
-JSON_LIMIT = 4 * 1024 * 1024
+MAX_HASH_BYTES = 8 * 1024**3
 HASH_CHUNK_SIZE = 1024 * 1024
-SHA256_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 
 
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key: {key!r}")
-        result[key] = value
-    return result
+class _HashBudget:
+    def __init__(self):
+        self.remaining = MAX_HASH_BYTES
+        self.limited = False
+        self.digests = {}
 
+    def measure(self, package, path):
+        if path in self.digests:
+            return self.digests[path]
+        if package.file_size(path) > self.remaining:
+            self.limited = True
+            return None
 
-def _invalid_constant(value):
-    raise ValueError(f"Invalid JSON constant: {value}")
-
-
-def _load_inventory(package, path):
-    try:
+        digest = hashlib.sha256()
         with package.open(path) as stream:
-            raw = stream.read(JSON_LIMIT + 1)
-    except FileNotFoundError as error:
-        raise ValueError(f"Required inventory is missing: {path}") from error
+            while True:
+                chunk = stream.read(min(HASH_CHUNK_SIZE, self.remaining + 1))
+                if not chunk:
+                    break
+                if len(chunk) > self.remaining:
+                    self.remaining = 0
+                    self.limited = True
+                    return None
+                self.remaining -= len(chunk)
+                digest.update(chunk)
 
-    if len(raw) > JSON_LIMIT:
-        raise ValueError(f"Inventory exceeds the {JSON_LIMIT}-byte limit: {path}")
-    try:
-        document = json.loads(
-            raw.decode("utf-8-sig"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_invalid_constant,
+        result = digest.hexdigest()
+        self.digests[path] = result
+        return result
+
+
+def _asset_row(package, asset, budget, extended):
+    row = {"kind": asset.kind, "path": asset.path}
+    if asset.owner is not None:
+        row["owner"] = asset.owner
+    if asset.sha256 is not None:
+        row["expected_sha256"] = asset.sha256
+    if extended:
+        row.update(required=asset.required, storage=asset.storage)
+        if asset.aliases is not None:
+            row["aliases"] = list(asset.aliases)
+        if asset.role is not None:
+            row["role"] = asset.role
+        if asset.group_path is not None:
+            row["group_path"] = asset.group_path
+
+    if asset.storage == "packed":
+        return dict(
+            row,
+            status="found_unverified",
+            location="packed",
+            evidence="Inventory declares a packed asset. Packed bytes require Blender inspection.",
         )
-    except (ValueError, RecursionError) as error:
-        raise ValueError(f"Invalid JSON in {path}: {error}") from error
 
-    if (
-        not isinstance(document, dict)
-        or type(document.get("schema_version")) is not int
-        or document["schema_version"] != SCHEMA_VERSION
-    ):
-        raise ValueError(f"{path} must be a JSON object with schema_version 1")
-    return document
-
-
-def _require_type(value, expected_type, label):
-    if not isinstance(value, expected_type):
-        expected_name = "object" if expected_type is dict else "array"
-        raise ValueError(f"{label} must be a JSON {expected_name}")
-    return value
-
-
-def _require_string(value, label):
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{label} must be a nonempty string")
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError as error:
-        raise ValueError(f"{label} contains invalid Unicode") from error
-    return value
-
-
-def _require_path(value, label):
-    value = _require_string(value, label)
-    if any(ord(character) < 32 or ord(character) == 127 for character in value):
-        raise ValueError(f"{label} contains a control character")
-    return value
-
-
-def _package_path(path, owner=None):
-    """Resolve a logical file path, returning None for sender-disk paths."""
-    relative = path[2:] if owner is not None and path.startswith("//") else path
-    if relative.startswith(("/", "\\")) or ":" in relative:
-        return None
-
-    parts = owner.split("/")[:-1] if owner is not None else []
-    components = relative.replace("\\", "/").split("/")
-    for component in components:
-        if component in ("", "."):
-            continue
-        if component == "..":
-            if not parts:
-                return None
-            parts.pop()
-        else:
-            parts.append(component)
-
-    if not parts or components[-1] in ("", ".", ".."):
-        raise ValueError(f"Expected a file path: {path!r}")
-    return "/".join(parts)
-
-
-def _require_local(path, label):
-    if path is None:
-        raise ValueError(f"{label} must point to a file inside the package")
-    return path
-
-
-def _require_blend(path, label):
-    if not path.lower().endswith(".blend"):
-        raise ValueError(f"{label} must name a .blend file")
-    return path
-
-
-def _expected_hash(asset, label):
-    if "sha256" not in asset:
-        return None
-    digest = asset["sha256"]
-    if not isinstance(digest, str) or SHA256_PATTERN.fullmatch(digest) is None:
-        raise ValueError(f"{label}.sha256 must contain 64 hexadecimal characters")
-    return digest.lower()
-
-
-def _measure_hash(package, path):
-    digest = hashlib.sha256()
-    with package.open(path) as stream:
-        for chunk in iter(lambda: stream.read(HASH_CHUNK_SIZE), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _asset_row(package, item, kind, label, owner=None):
-    asset = _require_type(item, dict, label)
-    path = _require_path(asset.get("path"), f"{label}.path")
-    if kind == "main_blend":
-        _require_blend(path, f"{label}.path")
-    expected = _expected_hash(asset, label)
-    resolved = _package_path(path, owner)
-    row = {"kind": kind, "path": path}
-    if owner is not None:
-        row["owner"] = owner
-
+    resolved = asset.resolved_path
     if resolved is None:
         return dict(
             row,
@@ -152,22 +76,28 @@ def _asset_row(package, item, kind, label, owner=None):
     row.update(location="package", resolved_path=resolved)
     if not package.has_file(resolved):
         return dict(row, status="missing", evidence="Regular package file is absent.")
-    if expected is None:
+    if asset.sha256 is None:
         return dict(row, status="found_unverified", evidence="Package file is present. Checked for presence only.")
 
     try:
-        actual = _measure_hash(package, resolved)
+        actual = budget.measure(package, resolved)
     except FileNotFoundError:
         return dict(row, status="missing", evidence="Package file became unavailable during inspection.")
-    if actual != expected:
-        return dict(row, status="mismatch", evidence=f"Expected SHA-256 {expected}. Computed {actual}.")
+    if actual is None:
+        return dict(
+            row, status="found_unverified",
+            evidence="Package file is present. The remaining SHA-256 budget is too small for this file.",
+        )
+    row["actual_sha256"] = actual
+    if actual != asset.sha256:
+        return dict(row, status="mismatch", evidence=f"Expected SHA-256 {asset.sha256}. Computed {actual}.")
     return dict(row, status="verified", evidence=f"SHA-256 matches the declared digest {actual}.")
 
 
 def _claim_row(kind, value):
     return {
         "kind": kind,
-        "declared": _require_string(value, kind),
+        "declared": value,
         "status": "found_unverified",
         "location": "declaration",
         "evidence": "Author declaration. Actual verification requires the local Blender probe.",
@@ -177,28 +107,23 @@ def _claim_row(kind, value):
 def inspect_package(source):
     """Read a package and return checks for assets and author declarations."""
     with open_package(source) as package:
-        manifest = _load_inventory(package, MANIFEST_NAME)
-        references = _require_type(manifest.get("references"), list, "references")
-        dependency_path = _require_path(manifest.get("dependencies"), "dependencies")
-        dependency_path = _require_local(_package_path(dependency_path), "dependencies")
-        dependencies = _load_inventory(package, dependency_path)
-        entries = _require_type(dependencies.get("dependencies"), list, "inventory dependencies")
+        delivery = load_delivery(package)
+        manifest_version = delivery.manifest["schema_version"]
+        extended = manifest_version == 2 or delivery.dependencies["schema_version"] == 2
+        budget = _HashBudget()
+        checks = [_asset_row(package, item, budget, extended) for item in delivery.assets]
+        checks.extend(_claim_row(kind, delivery.manifest[kind]) for kind in ("blender_version", "camera"))
 
-        checks = [_asset_row(package, manifest.get("main_blend"), "main_blend", "main_blend")]
-        for index, item in enumerate(references):
-            checks.append(_asset_row(package, item, "reference", f"references[{index}]"))
+        warnings = []
+        if delivery.completeness != "complete":
+            warnings.append(f"Dependency inventory completeness is {delivery.completeness}.")
+        warnings.extend(sorted(package.portability_warnings()))
+        if budget.limited:
+            warnings.append(f"Some checksum checks exceeded the cumulative SHA-256 budget of {MAX_HASH_BYTES} bytes.")
 
-        for index, item in enumerate(entries):
-            label = f"inventory dependencies[{index}]"
-            asset = _require_type(item, dict, label)
-            kind = asset.get("kind")
-            if kind not in ("texture", "library"):
-                raise ValueError(f"{label}.kind must be texture or library")
-            owner = _require_path(asset.get("owner"), f"{label}.owner")
-            owner = _require_local(_package_path(owner), f"{label}.owner")
-            _require_blend(owner, f"{label}.owner")
-            checks.append(_asset_row(package, asset, kind, label, owner))
-
-        checks.extend(_claim_row(kind, manifest.get(kind)) for kind in ("blender_version", "camera"))
-
-    return {"schema_version": SCHEMA_VERSION, "checks": checks}
+    return {
+        "schema_version": manifest_version,
+        "inventory_completeness": delivery.completeness,
+        "warnings": warnings,
+        "checks": checks,
+    }

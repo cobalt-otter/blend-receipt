@@ -1,99 +1,56 @@
-# BlendReceipt v0.1
+# BlendReceipt 1.0
 
-用 Python 离线检查 Blender 交付目录或 ZIP，生成含证据的 JSON 和可独立打开的 HTML。它按随包清单核对主文件、外链贴图、链接库和参考图，保留作者声明的 Blender 版本与活动相机。读 ZIP 时直接读取条目，整个离线检查无需 Blender、网络或第三方 Python 包。
+Prepare a Blender delivery on the sender's computer and check the same bytes on the recipient's. BlendReceipt produces a portable ZIP and an evidence-based receipt for files, textures, HDRIs, linked libraries, references and author declarations. Standard checks run offline with Python's standard library.
 
-## 快速运行
+在发送方打包，在接收方按原始路径和 SHA-256 核验。结果会分别列出包内资产、发送者磁盘上的路径、仅有声明的项目和实际核实的项目。默认运行无需安装或打开 Blender。
 
-在项目根目录使用 Python 3.9 或更高版本。macOS 和 Linux 使用同一组命令。首次运行以下示例会创建一个新的合成样例目录。
+## Quickstart · 快速开始
+
+From the source checkout on macOS or Linux, run the following commands in a directory where the example output names are unused. On Windows PowerShell, replace `python3` with `py -3`. With an installed wheel, `blendreceipt` works anywhere.
 
 ```sh
-python3 examples/make_fixtures.py examples/generated
-python3 -m blendreceipt examples/generated/complete
-python3 -m blendreceipt examples/generated/complete.zip --json receipt.json --html receipt.html
-python3 -m blendreceipt examples/generated/missing-texture
-python3 -m blendreceipt examples/generated/sender-paths
-python3 -m blendreceipt examples/generated/missing-reference
+python3 examples/make_v1_demo.py workshop-author
+python3 -m blendreceipt prepare workshop-author --output workshop.zip
+python3 -m blendreceipt verify workshop.zip --json receipt.json --html receipt.html --csv receipt.csv --lang zh-CN
+python3 -m blendreceipt gui --lang zh-CN
+```
+
+**Sender / 发送者** — Supply a manifest and a versioned dependency inventory, or bootstrap one by naming the main file, declared version, active camera and optional references. The sender reads declared assets and writes a new ZIP outside the source. Hashes identify the bytes the recipient should receive. [Sender examples](docs/PREPARE.md) · [Inventory format](docs/INTERCHANGE.md)
+
+**Recipient / 接收者** — Choose a ZIP or unpacked delivery folder in the GUI, or run `blendreceipt verify SOURCE`. With no output flags, JSON goes to stdout. `--progress` sends phase updates to stderr. `--html FILE --open` opens a new report in your default browser. The HTML works offline. If Tk or a display is unavailable, use the same commands in a terminal. [Viewer and CSV guide](docs/VIEWER.md)
+
+**Compare revisions / 比较版本** — Save a JSON receipt for each version, then run `blendreceipt diff before.json after.json`. The result groups added, removed and changed rows, counts exact matches and reports inventory/probe metadata changes. Keys include asset kind, owning blend and original path. Duplicates are matched by content before pairing differences. A file with no measured checksum can only be compared using the available evidence.
+
+## Evidence and exit codes
+
+| Status | What was measured |
+| --- | --- |
+| `verified` | The bytes matched the declared SHA-256, or an explicitly requested Blender observation matched the corresponding claim. |
+| `found_unverified` | Presence or a declaration is available. This includes packed claims that have not been independently observed. |
+| `missing` | An exact package file is unavailable or the declaration points outside the package. |
+| `mismatch` | Observed bytes or scene metadata disagree with the declaration. |
+
+A required missing or mismatched row makes the overall receipt `fail` and returns exit 1. Optional findings, unknown inventory coverage, unverified claims and portability warnings yield `review` unless a required failure takes priority. `pass` requires complete coverage as declared and verified rows. A successfully generated `pass` or `review` returns 0. Bad input or an output error returns 2. A diff returns 0 for identical evidence, 1 for differences and 2 for invalid input. Preserve JSON for machine comparisons and use HTML for a human handoff. Receipts retain raw names and paths from the sender; review them before sharing externally.
+
+### v0.1 compatibility
+
+`python3 -m blendreceipt PACKAGE` remains the shorthand for verification. Existing `blendreceipt.json` and dependency files with `schema_version: 1` work in folders and ZIPs. A receipt carries its manifest schema version plus a separate `receipt_version`. V2 inventories explicitly describe coverage, storage, optional requirements, HDRIs and enumerated file sets. [Format and conversion examples](docs/INTERCHANGE.md)
+
+## Installation and supported environments
+
+- Install the release wheel on Windows with `py -3 -m pip install --no-index blendreceipt-1.0.0-py3-none-any.whl`. On macOS/Linux, use `python3 -m pip install --no-index blendreceipt-1.0.0-py3-none-any.whl` inside a virtual environment. All commands also work directly from a checkout without installation.
+- The Python floor is **CPython 3.9**. Native release checks cover Windows, macOS and Ubuntu via GitHub-hosted runners; the matrix in the workflow records exact Python selections. Tk requires an installed Tk binding and a desktop display. HTML viewing needs a local web browser, and basic report content remains readable without JavaScript.
+- Offline verification reads regular files only, avoids arbitrary ZIP extraction, retains exact spelling and reports portable filename collisions. Supported ZIP compression and numerical inspection ceilings are described in the [interchange guide](docs/INTERCHANGE.md). Streaming hash work and archive metadata have explicit limits.
+- Embedded resources are declarations unless measured. Directory/ZIP inspection cannot discover dependencies omitted from an inventory, validate image encoding, authenticate the sender, verify a render, or infer a camera from a filename. Enumerate tile/frame files explicitly. Unknown or partial coverage stays visible.
+- The optional Blender probe accepts a trusted synthetic unpacked scene and an explicitly selected local executable. No Blender installation is needed for preparation, diffing, offline verification or the viewer. [Blender evidence and limits](docs/BLENDER.md)
+
+## Development and distribution
+
+```sh
 python3 -m unittest discover -s tests -v
+python3 -m benchmarks.bench_receipt --runs 5 --large-mib 256
 ```
 
-将 `SOURCE` 替换为实际的交付目录或 ZIP。省略输出选项会将 JSON 写到标准输出；也可以只给 `--html FILE` 或 `--json FILE`。父目录须存在，报告使用包外的新文件名。重复生成样例或报告时请换一个未使用的目标。输出中保留声明的原始路径，向第三方分享真实报告前请先检查路径内容。
+The sender, recipient, local probe and renderer are independent Python modules. The CLI parses arguments and manages output paths, the package reader resolves only package entries, the verifier turns observations into checks, and both report renderers use those same checks. The graphical chooser runs the verifier in a cancellable child process. There is no backend or account requirement.
 
-| 退出码 | 含义 |
-| --- | --- |
-| 0 | 核验完成，无缺失或不符项。可包含未核实项。 |
-| 1 | 核验完成，至少有一项缺失或不符，报告仍会生成。 |
-| 2 | 输入、输出或所请求的 Blender 读取失败，错误见标准错误。 |
-
-## 包的布局与 JSON 格式
-
-将 `blendreceipt.json` 放在目录或 ZIP 的根层。ZIP 内路径相对于这一层，无额外包装目录。以下是一个最小完整示例。
-
-```text
-blendreceipt.json
-dependencies.json
-scenes/hero.blend
-scenes/textures/hero.ppm
-libs/props.blend
-reference/brief.ppm
-```
-
-交付清单中路径相对于包根。可在主文件及各参考图对象中添加 64 位十六进制 `sha256`。版本与相机均为非空字符串。没有参考图时使用空数组。
-
-```json
-{
-  "schema_version": 1,
-  "main_blend": {"path": "scenes/hero.blend"},
-  "references": [{"path": "reference/brief.ppm"}],
-  "blender_version": "4.2",
-  "camera": "Hero Camera",
-  "dependencies": "dependencies.json"
-}
-```
-
-依赖清单中的每一行属于一个引用它的 `.blend`。链接库自身引用的贴图请以该库为 `owner`。没有外链时仍需提供清单，使用空的 `dependencies` 数组。
-
-```json
-{
-  "schema_version": 1,
-  "dependencies": [
-    {"kind": "texture", "owner": "scenes/hero.blend", "path": "//textures/hero.ppm"},
-    {"kind": "library", "owner": "scenes/hero.blend", "path": "//../libs/props.blend"}
-  ]
-}
-```
-
-### 从 Blender Asset Tracer 转成交付清单
-
-1. 在发送端用已有的 BAT 对主文件和链接库列出依赖。BAT v1 可用 `bat list scenes/hero.blend`，或使用其仓库提供的 `cli.py list`。清单转换以每次资产引用为单位，需要知道拥有该引用的文件以及保存时的原始路径。
-2. 将拥有引用的文件映射为其在交付包中的路径，写入 `owner`。将图片引用写作 `texture`，链接的 blend 库写作 `library`。将 Blender 原始路径逐字放进 `path`，按 JSON 语法转义反斜杠。例如，来自 `scenes/hero.blend` 的 `//../libs/props.blend` 对应上例第二行。如果导出只有扁平化的绝对文件列表，请回到源端补齐所属文件与原始路径；仅凭文件名无法恢复两者。
-3. 在每行按需附上发送前取得的 `sha256`，存为上面的依赖 JSON，再由交付清单引用。每个实际交付的序列帧或 UDIM tile 应列为一行。两个 JSON 清单各限 4 MiB。每个依赖行仅使用 `owner` 构造查找路径；需要核对的库文件须单独列为 `library`。第一版接受这一转换格式；清单遗漏的外链、脚本动态加载的文件、图像编码质量及场景可渲染性均超出离线核验范围。BAT 版本、调用方式及其路径语义见[上游 BAT v1 文档](https://projects.blender.org/blender/blender-asset-tracer/src/branch/v1)。
-
-## 如何读报告
-
-JSON 的 `checks` 与 HTML 表格来自同一批检查。资产使用 `path` 保存原始路径，`resolved_path` 表示可在包中定位的路径，`location` 表示路径范围。Blender 的双斜杠和普通相对依赖路径均以所属 blend 的目录为基准；包内的上级跳转可归一化。POSIX 绝对路径、Windows 驱动器或反斜杠网络路径，以及越出包根的引用归为 `sender_disk`。这些路径不在接收方机器上探测，即使包里存在同名文件也算缺失。ZIP 和目录中的符号链接无法作为交付资产通过检查。
-
-| 状态 | 证据 |
-| --- | --- |
-| `missing` | 没有可用的包内普通文件，或引用指向发送者磁盘。 |
-| `found_unverified` | 文件存在但没有声明哈希，或只有作者的版本、相机声明。 |
-| `verified` | 实际读取的文件字节与声明的 SHA-256 一致，或本地 Blender 观察值与相应声明吻合。 |
-| `mismatch` | 实际哈希或 Blender 观察值与声明不符。 |
-
-哈希吻合只证明字节与给定摘要一致。清单和摘要来自同一份交付，无法认证发送者身份。相机与版本在默认模式中始终保留为未核实。
-
-## 可选的本地 Blender 核验
-
-仅对自己创建且信任的合成场景显式传入本地可执行文件。在目录输入模式下，该参数会打开主文件。请先审阅 `blendreceipt/blender_probe.py`。合成离线样例中的两个 `.blend` 是用于核对文件和哈希的占位字节，真实场景由可选的集成测试在本机生成。
-
-```sh
-python3 -m blendreceipt trusted-delivery --blender blender
-BLENDER_EXECUTABLE=blender python3 -m unittest discover -s tests -v
-```
-
-探测器以后台、出厂设置及 `--disable-autoexec` 打开文件，在读取后确认已载入目标文件，读取当前场景、活动相机和 `bpy.data.version`。不保存、不渲染、不安装 Blender。脚本自动运行禁用开关的作用范围见 [Blender 文档](https://docs.blender.org/manual/en/latest/advanced/scripting/security.html)。
-
-声明 `4.2` 可与保存文件格式的主次版本直接比对。声明 `4.2.1` 时，主次版本不符即可判为不符；即使主次版本吻合，补丁号仍未核实。Blender 文件子版本和发行补丁号的含义见 [Blender 的说明](https://projects.blender.org/blender/blender/pulls/133142)。无活动相机时观察值为 JSON 的 `null`。未安装 Blender 的机器可以完整运行离线测试，真实场景测试会跳过。
-
-## 许可与第三方说明
-
-原创代码、文档和合成样例使用 [MIT 许可证](LICENSE)。离线运行只依赖 Python 标准库。Blender 和 Blender Asset Tracer 是独立的上游项目，本项目未分发其程序、代码或素材。CI 引用的 `actions/checkout` 和 `actions/setup-python` 由 GitHub Actions 提供，其许可见 [checkout](https://github.com/actions/checkout/blob/main/LICENSE) 和 [setup-python](https://github.com/actions/setup-python/blob/main/LICENSE)。
+See the [development checklist](DEVELOPMENT-V1.md), [performance measurements](docs/PERFORMANCE.md), [distribution instructions](docs/DISTRIBUTION.md), [contribution guide](CONTRIBUTING.md) and [changelog](CHANGELOG.md). The repository includes synthetic fixtures and a separate real-scene generator for optional Blender integration. Source and fixtures use [MIT](LICENSE). Blender, BAT and GitHub Actions are separate upstream projects; their code and commercial assets are not bundled. The build-only Flit backend is BSD-3-Clause and is fetched separately using a hash-locked wheel.
