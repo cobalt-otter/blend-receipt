@@ -17,7 +17,7 @@ python3 -m blendreceipt verify workshop.zip --json receipt.json --html receipt.h
 python3 -m blendreceipt gui --lang zh-CN
 ```
 
-**Sender / 发送者** — Supply a manifest and a versioned dependency inventory, or bootstrap one by naming the main file, declared version, active camera and optional references. The sender reads declared assets and writes a new ZIP outside the source. Hashes identify the bytes the recipient should receive. [Sender examples](docs/PREPARE.md) · [Inventory format](docs/INTERCHANGE.md)
+**Sender / 发送者** — Supply a manifest and a versioned dependency inventory, or bootstrap one by naming the main file, declared version, active camera and optional references. The sender reads declared assets and writes a new ZIP outside the source. Required file declarations must use relative paths that resolve inside the author folder. Hashes identify the bytes the recipient should receive. [Sender examples](docs/PREPARE.md) · [Inventory format](docs/INTERCHANGE.md)
 
 **Recipient / 接收者** — Choose a ZIP or unpacked delivery folder in the GUI, or run `blendreceipt verify SOURCE`. With no output flags, JSON goes to stdout. `--progress` sends phase updates to stderr. `--html FILE --open` opens a new report in your default browser. The HTML works offline. If Tk or a display is unavailable, use the same commands in a terminal. [Viewer and CSV guide](docs/VIEWER.md)
 

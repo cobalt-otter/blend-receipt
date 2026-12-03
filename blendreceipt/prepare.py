@@ -113,6 +113,12 @@ def _plan_assets(package, delivery):
         if asset.storage == "packed":
             continue
         if asset.resolved_path is None:
+            if asset.required:
+                raise ValueError(
+                    f"Required {asset.kind} {asset.path!r} points outside the author folder. "
+                    "Copy the file into the author folder, relink it in Blender if applicable, "
+                    "and update its declaration."
+                )
             sender_disk += 1
             continue
         if asset.resolved_path in metadata:
@@ -238,6 +244,10 @@ def prepare_delivery(
 
 
 def configure_prepare(parser):
+    parser.epilog = (
+        "Required files must be inside the author folder. "
+        "Update any external links and their declarations before preparing."
+    )
     parser.add_argument("source", type=Path, help="author folder containing the Blender project")
     parser.add_argument("-o", "--output", required=True, type=Path, metavar="ZIP",
                         help="path to a new ZIP outside the author folder")

@@ -38,8 +38,12 @@ Prepare copies only declared, regular package files. It copies the asset bytes a
 
 打包仅复制已声明的包内普通文件，复制时流式计算 SHA-256。已有摘要必须匹配。若素材更新后摘要过期，请先核对修改内容，再更新摘要。打包流程通过 Python 以只读方式访问工程目录，并将生成的清单写入 ZIP。
 
-Paths are matched as written, including case and Unicode spelling. Rename colliding paths for cross-platform delivery. Required package files must be present. Optional missing files and sender-disk paths are preserved as declarations. Review real manifest paths before sharing. If a required asset points to the sender's disk, relink it into the author folder and update its declaration before handing over the delivery.
+Paths are matched as written, including case and Unicode spelling. Rename colliding paths for cross-platform delivery. Required files must be present inside the author folder. If a required file declaration uses an absolute path or a path that resolves outside the author folder, `prepare` exits with code 2 before creating a ZIP.
 
-路径按原有大小写与 Unicode 拼写匹配。打包时请修正跨平台会发生冲突的路径。包内必需文件必须存在；缺失的可选文件与发送者磁盘路径会保留在清单中。分享前请检查实际路径。若必需素材位于发送者磁盘，请将其链接到工程目录内，再更新交付清单。
+路径按原有大小写与 Unicode 拼写匹配。打包时请重命名在不同平台上可能冲突的文件。必需文件必须位于工程目录内。若必需文件的声明使用绝对路径或指向工程目录之外，`prepare` 会在生成 ZIP 前退出，返回退出码 2。
+
+Copy the asset into the author folder. For a Blender dependency, relink it in the owning `.blend` and update the inventory with a path relative to that file's directory. For example, `//textures/wood.ppm` in `scenes/workshop.blend` resolves to `scenes/textures/wood.ppm`. For a manifest reference, use a path relative to the author folder. Optional missing files and optional sender-disk paths stay in the inventory. Review the recorded paths before sharing.
+
+请把素材复制到工程目录内。如果是 Blender 依赖，请在对应的 `.blend` 文件中重新链接，并在依赖清单中使用相对于该文件所在目录的路径。例如，`scenes/workshop.blend` 中的 `//textures/wood.ppm` 对应 `scenes/textures/wood.ppm`。主清单中的参考文件使用相对于工程目录的路径。缺失的可选文件与指向发送者磁盘的可选路径会保留在清单中，分享前请检查这些路径。
 
 Identical paths, declaration values, and asset bytes produce the same ZIP on repeated runs. The ZIP uses stored entries and fixed metadata for reproducibility, so budget disk space for the asset bytes. Prepare stages the complete archive beside the destination before publishing it with exclusive creation.

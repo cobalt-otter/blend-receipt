@@ -200,6 +200,36 @@ class PrepareTests(unittest.TestCase):
         self.assertIn("required", result.stderr.lower())
         self.assertFalse(self.output.exists())
 
+    def test_required_sender_disk_assets_fail_before_publishing(self):
+        external = self.root / "desk-grain.ppm"
+        external.write_bytes(b"P3\n1 1\n255\n58 40 23\n")
+        dependency = {"kind": "texture", "owner": MAIN, "path": str(external)}
+        group = {
+            "kind": "texture", "owner": MAIN, "path": "//desk-grain.<UDIM>.ppm", "role": "udim",
+            "members": [{"path": str(external)}],
+        }
+        cases = {
+            "v1-dependency": {"version": 1, "dependencies": [dependency]},
+            "v2-required-dependency": {"dependencies": [{**dependency, "required": True}]},
+            "v2-enumerated-member": {"dependencies": [group]},
+            "manifest-reference": {"references": [{"path": str(external)}]},
+        }
+
+        for name, inventories in cases.items():
+            with self.subTest(declaration=name):
+                self.write_inventories(**inventories)
+                original = self.tree(self.source)
+                output = self.root / f"{name}.zip"
+
+                result = self.prepare(output=output, expected=2)
+
+                self.assertIn(external.name, result.stderr)
+                self.assertIn("required", result.stderr.lower())
+                self.assertIn("author folder", result.stderr.lower())
+                self.assertIn("relink", result.stderr.lower())
+                self.assertFalse(output.exists())
+                self.assertEqual(self.tree(self.source), original)
+
     def test_link_to_outside_file_cannot_satisfy_required_asset(self):
         (self.root / "outside.ppm").write_bytes(b"outer asset")
         try:
