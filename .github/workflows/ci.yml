@@ -47,7 +47,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: python tools/check_release.py --online
-      - run: python -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r requirements/build.txt
+      - run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r requirements/build.txt
       - run: python tools/build_dist.py dist
       - name: Install wheel and exercise the console command away from the checkout
         shell: bash
@@ -80,13 +81,18 @@ jobs:
         with:
           name: verified-distributions
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-demo
+          path: dist
       - name: Publish annotated tag and verified release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          (cd dist && sha256sum -c SHA256SUMS)
+          (cd dist && sha256sum -c SHA256SUMS && sha256sum blendreceipt-workshop-1.0.0.zip >> SHA256SUMS)
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 4
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           tag=v1.0.0
           if git show-ref --verify --quiet "refs/tags/$tag"; then
@@ -97,6 +103,20 @@ jobs:
             git push origin "refs/tags/$tag"
           fi
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" dist/* --verify-tag --title "BlendReceipt 1.0.0" --notes-file docs/RELEASE-1.0.md
+            gh release create "$tag" --draft --verify-tag --title "BlendReceipt 1.0.0" --notes-file docs/RELEASE-1.0.md
           fi
+          for asset in dist/*; do
+            name="$(basename "$asset")"
+            if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              gh release upload "$tag" "$asset"
+            fi
+          done
+          verify_dir="$(mktemp -d)"
+          gh release download "$tag" --dir "$verify_dir"
+          diff -r dist "$verify_dir"
+          (cd "$verify_dir" && sha256sum -c SHA256SUMS)
+          if test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true; then
+            gh release edit "$tag" --draft=false
+          fi
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false
           gh release view "$tag" --json tagName,isDraft,assets,url

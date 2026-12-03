@@ -198,6 +198,24 @@ class FileChooser(unittest.TestCase):
         self.assertFalse(list(self.workspace.glob(".blendreceipt-*")))
         self.assertEqual(source.read_bytes(), original)
 
+    def test_cli_child_rejects_link_used_as_package_root(self):
+        from blendreceipt.gui import VerificationJob
+
+        for source in (self.samples / "complete", self.samples / "complete.zip"):
+            with self.subTest(source=source.name):
+                alias = self.workspace / f"link-{source.name}"
+                try:
+                    alias.symlink_to(source, target_is_directory=source.is_dir())
+                except (NotImplementedError, OSError) as error:
+                    if isinstance(error, NotImplementedError) or getattr(error, "winerror", None) == 1314:
+                        self.skipTest("creating symlinks is unavailable")
+                    raise
+                target = self.workspace / f"{source.name}.html"
+                state, detail = self.wait_for_job(VerificationJob(alias, target, "en"))
+                self.assertEqual(state, "error")
+                self.assertIn("regular ZIP file or a directory", detail)
+                self.assertFalse(target.exists())
+
     def test_output_inside_delivery_is_rejected_before_writing(self):
         from blendreceipt.gui import VerificationJob
 
@@ -287,4 +305,3 @@ class FileChooser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

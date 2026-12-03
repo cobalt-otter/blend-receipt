@@ -35,16 +35,16 @@ def _groups(doc):
     for row in doc["checks"]:
         if not isinstance(row, dict) or not isinstance(row.get("kind"), str):
             raise ValueError("Malformed receipt check")
-        owner, path = row.get("owner", ""), row.get("path", "")
-        if not isinstance(owner, str) or not isinstance(path, str):
-            raise ValueError("Invalid path or owner in receipt")
+        owner, group, path = row.get("owner", ""), row.get("group_path", ""), row.get("path", "")
+        if not all(isinstance(value, str) for value in (owner, group, path)):
+            raise ValueError("Invalid path, group or owner in receipt")
         if not path and not isinstance(row.get("declared"), str):
             raise ValueError("Receipt checks need a path or declaration")
         if row.get("status") not in ("missing", "found_unverified", "verified", "mismatch"):
             raise ValueError("Invalid check status in receipt")
         # Match exact rows first. This handles two declarations sharing the same owner and path.
         serialized = json.dumps(row, sort_keys=True, ensure_ascii=True, allow_nan=False)
-        groups[row["kind"], owner, path][serialized] += 1
+        groups[row["kind"], owner, group, path][serialized] += 1
     return groups
 
 

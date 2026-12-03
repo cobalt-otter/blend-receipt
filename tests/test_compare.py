@@ -35,6 +35,15 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(difference["changed"], [{"before": self.row, "after": new}])
         self.assertEqual(difference["added"] + difference["removed"], [])
 
+    def test_shared_member_remains_associated_with_its_group(self):
+        def member(group, digit):
+            return dict(self.row, group_path=group, actual_sha256=digit * 64)
+        before = dict(self.doc, checks=[member("A", "1"), member("B", "2")])
+        after = dict(self.doc, checks=[member("A", "4"), member("B", "3")])
+        changes = self.compare(before, after)["changed"]
+        self.assertEqual([(row["before"]["group_path"], row["after"]["group_path"]) for row in changes],
+                         [("A", "A"), ("B", "B")])
+
     def test_owner_change_and_incomplete_inventory(self):
         after = copy.deepcopy(self.doc)
         after["checks"][0]["owner"] = "library.blend"

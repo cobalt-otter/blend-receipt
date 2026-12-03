@@ -240,6 +240,65 @@ class InventoryV2Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory separate from blendreceipt.json"):
             core.inspect_package(self.delivery)
 
+    def test_missing_owner_warns_without_discrediting_verified_texture(self):
+        owner = "libraries/missing.blend"
+        self.write_asset("libraries/textures/albedo.png")
+        self.add_dependency("//textures/albedo.png", owner=owner, sha256=sha256(IMAGE))
+        self.write_manifests()
+
+        result = self.run_cli(self.delivery)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        texture = next(item for item in report["checks"] if item["kind"] == "texture")
+        self.assertEqual(texture["status"], "verified")
+        self.assertEqual(texture["actual_sha256"], sha256(IMAGE))
+        owner_warnings = [warning for warning in report["warnings"] if owner in warning]
+        self.assertEqual(len(owner_warnings), 1)
+        self.assertIn("missing from the package", owner_warnings[0])
+        self.assertIn("missing from main and library declarations", owner_warnings[0])
+
+    def test_owner_warnings_distinguish_presence_and_declaration(self):
+        unlisted = "libraries/unlisted.blend"
+        declared = "libraries/declared.blend"
+        linked = "libraries/linked.blend"
+        self.write_asset(unlisted, SCENE)
+        self.write_asset(linked, SCENE)
+        self.add_dependency("//../" + declared, kind="library", required=False)
+        self.add_dependency("//../" + linked, kind="library")
+        for owner in (unlisted, declared, linked):
+            self.add_dependency("first.png", owner=owner)
+            self.add_dependency("second.png", owner=owner)
+        self.write_manifests()
+
+        warnings = core.inspect_package(self.delivery)["warnings"]
+        self.assertEqual(
+            warnings,
+            [
+                f"Owning .blend {declared!r} is missing from the package.",
+                f"Owning .blend {unlisted!r} is missing from main and library declarations.",
+            ],
+        )
+
+    def test_owner_warnings_are_bounded_and_preserve_legacy_input(self):
+        owners = ["libraries/z.blend", "libraries/b.blend", "libraries/a.blend"]
+        for owner in owners:
+            self.add_dependency("texture.png", owner=owner)
+        self.write_manifests()
+
+        with patch.object(core, "MAX_OWNER_WARNINGS", 2, create=True):
+            warnings = core.inspect_package(self.delivery)["warnings"]
+        self.assertEqual(len(warnings), 3)
+        self.assertIn("libraries/a.blend", warnings[0])
+        self.assertIn("libraries/b.blend", warnings[1])
+        self.assertEqual(warnings[2], "Additional owning .blend issues omitted (1).")
+
+        self.manifest["schema_version"] = 1
+        self.inventory["schema_version"] = 1
+        self.inventory.pop("completeness")
+        self.write_manifests()
+        legacy = core.inspect_package(self.delivery)
+        self.assertEqual(legacy["warnings"], ["Dependency inventory completeness is unknown."])
+
     def test_inventory_and_group_cardinality_limits(self):
         from blendreceipt import inventory
         self.add_dependency("first.png")

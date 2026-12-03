@@ -95,11 +95,14 @@ class VerificationJob:
 
     def __init__(self, source, target, lang):
         self.copy = _COPY[lang]
-        source = Path(source).expanduser().resolve(strict=True)
+        source = Path(source).expanduser().absolute()
+        physical_source = source.resolve(strict=True)
         target = Path(target).expanduser()
         self.target = target.parent.resolve(strict=True) / target.name
-        inside = source.is_dir() and any(source.samefile(parent) for parent in self.target.parents)
-        if self.target.resolve() == source or inside:
+        inside = physical_source.is_dir() and any(
+            physical_source.samefile(parent) for parent in self.target.parents
+        )
+        if self.target.resolve() == physical_source or inside:
             raise ValueError(self.copy["inside"])
         if self.target.exists() or self.target.is_symlink():
             raise FileExistsError(self.copy["exists"])

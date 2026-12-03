@@ -85,6 +85,8 @@ The main scene and each reference may also specify `sha256` as 64 hexadecimal ch
 | `role` | Optional `udim` or `sequence` label. |
 | `members` | Optional nonempty array of concrete `{"path": "...", "sha256": "..."}` objects. The group’s owner, required flag, storage, role, and aliases apply to each member. |
 
+For v2 inventories, each owning path receives a warning if the regular `.blend` is absent from the package or the path is absent from the main and library file declarations. Owner warnings are independent of asset checksums, so a matching digest still verifies the asset bytes. The report lists up to 100 affected owning paths in sorted order and gives a count for any remaining paths.
+
 Enumeration uses the listed paths in order. The report emits one check per member and preserves the group's `path` as `group_path`. Each check includes its own `path`. A group label without `members` is inspected as a literal path. Duplicate concrete paths within a group are rejected.
 
 Use forward slashes in package names. Dependency paths with Blender’s `//` prefix and plain relative dependency paths resolve from the owning file's directory. The manifest, dependency inventory path, and owners are rooted at the package root. Windows drive paths, backslash-based UNC paths, Unix absolute paths, and paths that traverse outside the root are reported as sender-disk paths. Lookup uses exact spelling. Portability warnings identify names that can collide after case folding or Unicode normalization.

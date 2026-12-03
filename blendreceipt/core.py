@@ -8,6 +8,7 @@ from .package import open_package
 
 MAX_HASH_BYTES = 8 * 1024**3
 HASH_CHUNK_SIZE = 1024 * 1024
+MAX_OWNER_WARNINGS = 100
 
 
 class _HashBudget:
@@ -94,6 +95,32 @@ def _asset_row(package, asset, budget, extended):
     return dict(row, status="verified", evidence=f"SHA-256 matches the declared digest {actual}.")
 
 
+def _owner_warnings(package, assets):
+    declared = {
+        asset.resolved_path
+        for asset in assets
+        if asset.kind in ("main_blend", "library") and asset.resolved_path is not None
+    }
+    owners = sorted({asset.owner for asset in assets if asset.owner is not None})
+    warnings = []
+    omitted = 0
+    for owner in owners:
+        gaps = []
+        if not package.has_file(owner):
+            gaps.append("missing from the package")
+        if owner not in declared:
+            gaps.append("missing from main and library declarations")
+        if not gaps:
+            continue
+        if len(warnings) >= MAX_OWNER_WARNINGS:
+            omitted += 1
+            continue
+        warnings.append(f"Owning .blend {owner!r} is {' and '.join(gaps)}.")
+    if omitted:
+        warnings.append(f"Additional owning .blend issues omitted ({omitted}).")
+    return warnings
+
+
 def _claim_row(kind, value):
     return {
         "kind": kind,
@@ -117,6 +144,8 @@ def inspect_package(source):
         warnings = []
         if delivery.completeness != "complete":
             warnings.append(f"Dependency inventory completeness is {delivery.completeness}.")
+        if delivery.dependencies["schema_version"] == 2:
+            warnings.extend(_owner_warnings(package, delivery.assets))
         warnings.extend(sorted(package.portability_warnings()))
         if budget.limited:
             warnings.append(f"Some checksum checks exceeded the cumulative SHA-256 budget of {MAX_HASH_BYTES} bytes.")
