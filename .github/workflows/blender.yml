@@ -37,3 +37,90 @@ jobs:
             /usr/bin/blender --version | sed -n '1p'
             sed -n '/^Blender observation: /p' "$RUNNER_TEMP/blendreceipt-blender.log"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and verify the downloadable workshop
+        shell: bash
+        run: |
+          author="$RUNNER_TEMP/blendreceipt-workshop-author"
+          archive="$RUNNER_TEMP/blendreceipt-workshop-1.0.0.zip"
+          reopened="$RUNNER_TEMP/blendreceipt-workshop-reopened"
+          folder_report="$RUNNER_TEMP/blendreceipt-workshop-folder.json"
+          zip_report="$RUNNER_TEMP/blendreceipt-workshop-zip.json"
+
+          /usr/bin/blender --background --factory-startup --disable-autoexec --threads 2 \
+            --python-exit-code 7 --python examples/create_real_demo.py -- "$author"
+          python3 -B -m blendreceipt prepare "$author" -o "$archive"
+          python3 -B -m blendreceipt prepare "$author" -o "$RUNNER_TEMP/blendreceipt-workshop-repeat.zip"
+          cmp "$archive" "$RUNNER_TEMP/blendreceipt-workshop-repeat.zip"
+          python3 -B -m blendreceipt verify "$author" --blender /usr/bin/blender --json "$folder_report"
+          python3 -B -m blendreceipt verify "$archive" --json "$zip_report"
+          python3 -B - "$author" "$archive" "$folder_report" "$zip_report" "$reopened" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+          from zipfile import ZipFile
+
+          author, archive, folder_report, zip_report, reopened = map(Path, sys.argv[1:])
+          folder = json.loads(folder_report.read_text(encoding="utf-8"))
+          offline = json.loads(zip_report.read_text(encoding="utf-8"))
+          manifest = json.loads((author / "blendreceipt.json").read_text(encoding="utf-8"))
+          version = manifest["blender_version"]
+          assets = {
+              "main_blend": "scenes/workshop.blend",
+              "library": "library/workshop-fixtures.blend",
+              "reference": "reference/workshop-palette.png",
+              "texture": "scenes/textures/swatches.png",
+          }
+          members = set(assets.values()) | {"blendreceipt.json", "dependencies.json"}
+
+          assert folder["overall"] == "pass", folder
+          assert folder["probe"]["status"] == "completed", folder["probe"]
+          assert folder["probe"]["active_camera"] == "Workshop Camera", folder["probe"]
+          assert folder["probe"]["scene"] == "BlendReceipt Workshop", folder["probe"]
+          assert folder["probe"]["file_version"] == version, folder["probe"]
+          assert offline["overall"] == "review", offline
+          assert offline["probe"] == {"status": "not_run"}, offline["probe"]
+          for report, claim_status in ((folder, "verified"), (offline, "found_unverified")):
+              assert report["schema_version"] == 2, report
+              assert report["inventory_completeness"] == "complete", report
+              rows = {row["kind"]: row for row in report["checks"]}
+              assert set(rows) == set(assets) | {"camera", "blender_version"}, rows
+              assert rows["camera"]["declared"] == "Workshop Camera", rows["camera"]
+              assert rows["blender_version"]["declared"] == version, rows["blender_version"]
+              assert rows["camera"]["status"] == rows["blender_version"]["status"] == claim_status, rows
+              for kind, name in assets.items():
+                  row = rows[kind]
+                  sha256 = hashlib.sha256((author / name).read_bytes()).hexdigest()
+                  assert row["resolved_path"] == name, row
+                  assert row["location"] == "package" and row["status"] == "verified", row
+                  assert row["actual_sha256"] == row["expected_sha256"] == sha256, row
+
+          assert {path.relative_to(author).as_posix() for path in author.rglob("*") if path.is_file()} == members
+          reopened.mkdir()
+          with ZipFile(archive) as delivery:
+              assert set(delivery.namelist()) == members and len(delivery.infolist()) == len(members)
+              for name in sorted(members):
+                  content = delivery.read(name)
+                  if name in assets.values():
+                      assert content == (author / name).read_bytes(), name
+                  destination = reopened / name
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  destination.write_bytes(content)
+          PY
+          mv "$author" "$RUNNER_TEMP/blendreceipt-workshop-original"
+          /usr/bin/blender --background --factory-startup --disable-autoexec --threads 2 \
+            --python-exit-code 7 --python examples/create_real_demo.py -- --check "$reopened"
+          {
+            echo '### Downloadable workshop'
+            echo
+            echo 'The sender outputs matched byte for byte. Blender reopened the ZIP assets at a second path.'
+            echo
+            sha256sum "$archive" | cut -d ' ' -f 1
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified workshop
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-demo
+          path: ${{ runner.temp }}/blendreceipt-workshop-1.0.0.zip
+          compression-level: 0
+          if-no-files-found: error

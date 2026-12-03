@@ -1,10 +1,12 @@
 """Run the optional metadata probe against an explicitly trusted synthetic scene."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -13,6 +15,8 @@ _TIMEOUT_SECONDS = 60
 _BLENDER_THREADS = 2
 _MAX_BLEND_BYTES = 256 * 1024 * 1024
 _MAX_OBSERVATION_BYTES = 16 * 1024
+_HASH_CHUNK_BYTES = 1024 * 1024
+_SOURCE_CHANGED = "The trusted main .blend changed. Retry with an unchanged delivery."
 _RELEASE_PATTERN = re.compile(r"([0-9]{1,10})\.([0-9]{1,10})(?:\.([0-9]{1,10}))?")
 
 
@@ -33,9 +37,44 @@ def _trusted_blend(source, main):
     actual = blend.resolve(strict=True)
     if actual != blend or root not in actual.parents or not actual.is_file():
         raise ValueError("The main blend must be a regular in-package file without symlinks")
-    if actual.stat().st_size > _MAX_BLEND_BYTES:
-        raise ValueError(f"The main blend exceeds the probe's {_MAX_BLEND_BYTES}-byte size limit")
     return root, actual
+
+
+def _snapshot(blend):
+    try:
+        info = blend.lstat()
+    except FileNotFoundError as error:
+        raise ValueError(_SOURCE_CHANGED) from error
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(_SOURCE_CHANGED)
+    if info.st_size > _MAX_BLEND_BYTES:
+        raise ValueError(f"The main blend exceeds the probe's {_MAX_BLEND_BYTES}-byte size limit")
+    return info
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _confirm_hash(blend, baseline, expected):
+    digest = hashlib.sha256()
+    remaining = baseline.st_size
+    try:
+        with blend.open("rb") as stream:
+            if _identity(os.fstat(stream.fileno())) != _identity(baseline):
+                raise ValueError(_SOURCE_CHANGED)
+            while remaining:
+                chunk = stream.read(min(remaining, _HASH_CHUNK_BYTES))
+                if not chunk:
+                    raise ValueError(_SOURCE_CHANGED)
+                digest.update(chunk)
+                remaining -= len(chunk)
+            if stream.read(1) or _identity(_snapshot(blend)) != _identity(baseline):
+                raise ValueError(_SOURCE_CHANGED)
+    except FileNotFoundError as error:
+        raise ValueError(_SOURCE_CHANGED) from error
+    if digest.hexdigest() != expected:
+        raise ValueError(_SOURCE_CHANGED)
 
 
 def _blender_executable(executable):
@@ -61,16 +100,26 @@ def _blender_executable(executable):
     raise ValueError("Blender executable was not found. Pass the path to your local Blender binary.")
 
 
+def _inside_delivery(path, root):
+    for directory in (path, *path.parents):
+        try:
+            if directory.samefile(root):
+                return True
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return False
+
+
 def _temporary_parent(root):
     configured = tempfile.tempdir or next(
         (os.environ[name] for name in ("TMPDIR", "TEMP", "TMP") if os.environ.get(name)), None
     )
     if configured:
         parent = Path(os.fsdecode(configured)).resolve()
-        if parent == root or root in parent.parents:
+        if _inside_delivery(parent, root):
             raise ValueError("Choose a temporary directory outside the delivery to use --blender")
     parent = Path(tempfile.gettempdir()).resolve()
-    if parent == root or root in parent.parents:
+    if _inside_delivery(parent, root):
         raise ValueError("Choose a temporary directory outside the delivery to use --blender")
     return parent
 
@@ -159,7 +208,11 @@ def _update_version_check(check, observation):
 def inspect_scene(source, executable, report):
     """Attach verified observations for a user-selected, trusted synthetic .blend."""
     checks = {item["kind"]: item for item in report["checks"]}
-    root, blend = _trusted_blend(source, checks.get("main_blend", {}))
+    main = checks.get("main_blend", {})
+    root, blend = _trusted_blend(source, main)
+    baseline = _snapshot(blend)
+    if main["status"] == "verified" and main.get("expected_sha256"):
+        _confirm_hash(blend, baseline, main["expected_sha256"])
     binary = _blender_executable(executable)
     script = Path(__file__).with_name("blender_probe.py").resolve()
     with tempfile.TemporaryDirectory(prefix="blendreceipt-probe-", dir=_temporary_parent(root)) as tmp:
@@ -184,6 +237,8 @@ def inspect_scene(source, executable, report):
                 "Check that Blender 3.6 or newer supports the file and try a smaller synthetic scene."
             )
         observation = _read_observation(result)
+        if _identity(_snapshot(blend)) != _identity(baseline):
+            raise ValueError(_SOURCE_CHANGED)
 
     report["probe"] = observation
     report["scene"] = observation["scene"]

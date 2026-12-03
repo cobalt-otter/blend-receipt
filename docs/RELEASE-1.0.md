@@ -7,4 +7,4 @@ Prepare a portable Blender delivery on the sender's machine, then verify it inde
 - Use the bilingual report viewer or the optional local Tk chooser. The default verification flow uses the Python standard library.
 - For a trusted synthetic scene, explicitly select a local Blender executable to observe the active scene, camera and saved file version. The report records the runtime independently.
 
-Download the universal wheel for an offline installation. The source distribution includes the tests, example generators and documentation. Verify the downloaded bytes against `SHA256SUMS`. See the README for launch commands and supported limits.
+Download `blendreceipt-workshop-1.0.0.zip` for an openable, synthetic Blender delivery. Run `blendreceipt verify blendreceipt-workshop-1.0.0.zip` to inspect it offline. Download the universal wheel for an offline installation. The source distribution includes the tests, example generators and documentation. Verify the downloaded bytes against `SHA256SUMS`. See the README for launch commands and supported limits.

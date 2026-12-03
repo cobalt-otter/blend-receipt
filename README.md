@@ -6,6 +6,8 @@ Prepare a Blender delivery on the sender's computer and check the same bytes on 
 
 ## Quickstart · 快速开始
 
+For an already prepared scene, download the genuine Blender workshop ZIP and its checksums from the [v1.0.0 release](https://github.com/cobalt-otter/blend-receipt/releases/tag/v1.0.0). Running `blendreceipt verify blendreceipt-workshop-1.0.0.zip` checks it without opening Blender.
+
 From the source checkout on macOS or Linux, run the following commands in a directory where the example output names are unused. On Windows PowerShell, replace `python3` with `py -3`. With an installed wheel, `blendreceipt` works anywhere.
 
 ```sh
@@ -19,7 +21,7 @@ python3 -m blendreceipt gui --lang zh-CN
 
 **Recipient / 接收者** — Choose a ZIP or unpacked delivery folder in the GUI, or run `blendreceipt verify SOURCE`. With no output flags, JSON goes to stdout. `--progress` sends phase updates to stderr. `--html FILE --open` opens a new report in your default browser. The HTML works offline. If Tk or a display is unavailable, use the same commands in a terminal. [Viewer and CSV guide](docs/VIEWER.md)
 
-**Compare revisions / 比较版本** — Save a JSON receipt for each version, then run `blendreceipt diff before.json after.json`. The result groups added, removed and changed rows, counts exact matches and reports inventory/probe metadata changes. Keys include asset kind, owning blend and original path. Duplicates are matched by content before pairing differences. A file with no measured checksum can only be compared using the available evidence.
+**Compare revisions / 比较版本** — Save a JSON receipt for each version, then run `blendreceipt diff before.json after.json`. The result groups added, removed and changed rows, counts exact matches and reports inventory/probe metadata changes. Keys include asset kind, owning blend, enumerated group and original path. Duplicates are matched by content before pairing differences. A file with no measured checksum can only be compared using the available evidence.
 
 ## Evidence and exit codes
 
@@ -53,4 +55,4 @@ python3 -m benchmarks.bench_receipt --runs 5 --large-mib 256
 
 The sender, recipient, local probe and renderer are independent Python modules. The CLI parses arguments and manages output paths, the package reader resolves only package entries, the verifier turns observations into checks, and both report renderers use those same checks. The graphical chooser runs the verifier in a cancellable child process. There is no backend or account requirement.
 
-See the [development checklist](DEVELOPMENT-V1.md), [performance measurements](docs/PERFORMANCE.md), [distribution instructions](docs/DISTRIBUTION.md), [contribution guide](CONTRIBUTING.md) and [changelog](CHANGELOG.md). The repository includes synthetic fixtures and a separate real-scene generator for optional Blender integration. Source and fixtures use [MIT](LICENSE). Blender, BAT and GitHub Actions are separate upstream projects; their code and commercial assets are not bundled. The build-only Flit backend is BSD-3-Clause and is fetched separately using a hash-locked wheel.
+See the [development checklist](DEVELOPMENT-V1.md), [performance measurements](docs/PERFORMANCE.md), [distribution instructions](docs/DISTRIBUTION.md), [contribution guide](CONTRIBUTING.md) and [changelog](CHANGELOG.md). The quickstart generator creates deterministic offline fixture bytes. The downloadable workshop contains real, original Blender files generated on the Linux release runner; its source is [the real-scene generator](examples/create_real_demo.py). Source and fixtures use [MIT](LICENSE). Blender, BAT and GitHub Actions are separate upstream projects; their code and commercial assets are not bundled. The build-only Flit backend is BSD-3-Clause and is fetched separately using a hash-locked wheel.

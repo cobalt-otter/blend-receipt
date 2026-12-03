@@ -20,3 +20,7 @@ The release branch starts at v0.1 commit `1333a1c7ff0375439d412c7cfb7f25531e21d4
 ## Ownership
 
 The verifier, package reader, sender, viewer, Blender probe and lifecycle tests have separate file owners. The release coordinator owns CLI dispatch, receipt comparison, packaging, release CI, documentation and final acceptance. Build only from synthetic inputs. Each area starts with a failing behavior check and reports any environment-specific skip.
+
+## Verification record
+
+The [cross-platform candidate run](https://github.com/cobalt-otter/blend-receipt/actions/runs/47023900625) exercised the CLI on Windows, macOS and Linux, the viewer with Chrome and Tk on Linux, and the metadata probe with Ubuntu Blender 4.0.2 (saved file format 4.0). The final workflow also rebuilds the sender ZIP twice, opens its actual assets from a second directory, and installs the source distribution offline. Each published release links its exact commit and annotated tag. [Release workflow history](https://github.com/cobalt-otter/blend-receipt/actions/workflows/ci.yml)

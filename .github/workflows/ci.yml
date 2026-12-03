@@ -61,6 +61,13 @@ jobs:
           blendreceipt verify sender.zip --json receipt.json --html receipt.html --csv receipt.csv
           blendreceipt diff receipt.json receipt.json
           python -m pip check
+      - name: Install and verify the source archive offline
+        shell: bash
+        run: |
+          python -m pip install --no-index --no-deps --no-build-isolation --force-reinstall dist/*.tar.gz
+          cd "$RUNNER_TEMP"
+          blendreceipt verify sender.zip --json from-source.json
+          blendreceipt diff receipt.json from-source.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: verified-distributions

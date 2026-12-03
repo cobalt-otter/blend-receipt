@@ -141,6 +141,39 @@ class ProbeContract(unittest.TestCase):
                 self.assertEqual(self.report["probe"], {"status": "not_run"})
                 self.assertEqual(self.report["checks"][1]["status"], "found_unverified")
 
+    def test_refuses_main_changed_since_offline_checksum(self):
+        self.report["checks"][0]["expected_sha256"] = hashlib.sha256(self.blend.read_bytes()).hexdigest()
+        self.blend.write_bytes(b"changed after the receipt")
+        with patch.object(probe.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "changed"):
+                probe.inspect_scene(self.package, sys.executable, self.report)
+        run.assert_not_called()
+
+    def test_refuses_main_replaced_during_probe(self):
+        def replace_main(command, **kwargs):
+            Path(command[-1]).write_text(json.dumps(self.observation()), encoding="utf-8")
+            replacement = self.root / "replacement.blend"
+            replacement.write_bytes(self.blend.read_bytes())
+            replacement.replace(self.blend)
+            return subprocess.CompletedProcess(command, 0)
+
+        self.report["checks"][0]["expected_sha256"] = hashlib.sha256(self.blend.read_bytes()).hexdigest()
+        with patch.object(probe.subprocess, "run", side_effect=replace_main):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                probe.inspect_scene(self.package, sys.executable, self.report)
+        self.assertEqual(self.report["probe"], {"status": "not_run"})
+
+    def test_rejects_a_temporary_directory_inside_the_delivery(self):
+        inside = self.package / "scratch"
+        inside.mkdir()
+        alternate_case = self.root / self.package.name.upper() / inside.name
+        if alternate_case.is_dir():
+            inside = alternate_case
+        with patch("tempfile.tempdir", str(inside)), patch.object(probe.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "outside the delivery"):
+                probe.inspect_scene(self.package, sys.executable, self.report)
+        run.assert_not_called()
+
     def test_timeout_is_actionable_and_does_not_verify_claims(self):
         with patch.object(
             probe.subprocess, "run", side_effect=subprocess.TimeoutExpired("blender", 60)
