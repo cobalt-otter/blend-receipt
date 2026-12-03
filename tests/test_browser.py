@@ -34,11 +34,11 @@ class BrowserReceipt(unittest.TestCase):
                 port = sock.getsockname()[1]
             process = subprocess.Popen([driver, f"--port={port}"], stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL)
-            def request(method, url, payload=None):
+            def request(method, url, payload=None, *, timeout=12):
                 data = json.dumps(payload).encode() if payload is not None else None
                 req = Request(f"http://127.0.0.1:{port}{url}", data=data, method=method,
                               headers={"Content-Type": "application/json"})
-                with urlopen(req, timeout=12) as response:
+                with urlopen(req, timeout=timeout) as response:
                     return json.load(response)["value"]
 
             sid = None
@@ -49,9 +49,10 @@ class BrowserReceipt(unittest.TestCase):
                         break
                     except URLError:
                         time.sleep(0.1)
-                options = {"args": ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage"]}
+                options = {"args": ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+                                    "--disable-background-networking", "--no-first-run"]}
                 sid = request("POST", "/session", {"capabilities": {"alwaysMatch": {
-                    "browserName": "chrome", "goog:chromeOptions": options}}})["sessionId"]
+                    "browserName": "chrome", "goog:chromeOptions": options}}}, timeout=90)["sessionId"]
                 session = f"/session/{sid}"
                 request("POST", session + "/url", {"url": html.as_uri()})
                 def script(js, *args):
