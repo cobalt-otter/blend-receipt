@@ -58,3 +58,22 @@ class CompareTests(unittest.TestCase):
                     {"schema_version": 2, "checks": [] , "receipt_version": 18}):
             with self.subTest(doc=doc), self.assertRaises(ValueError):
                 self.compare(doc, self.doc)
+
+    def test_conflicting_status_fields_cannot_compare_as_identical(self):
+        before = self.root / "before.json"
+        after = self.root / "after.json"
+        before.write_text(
+            '{"schema_version":2,"checks":[{"kind":"texture","path":"//coat.png",'
+            '"status":"missing","status":"verified"}]}', encoding="utf-8")
+        after.write_text(
+            '{"schema_version":2,"checks":[{"kind":"texture","path":"//coat.png",'
+            '"status":"verified"}]}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key.*status"):
+            compare_receipts(before, after)
+
+    def test_invalid_json_constant_in_unchanged_metadata_is_rejected(self):
+        receipt = self.root / "invalid.json"
+        receipt.write_text('{"schema_version":2,"checks":[],"probe":{"version":NaN}}',
+                           encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Invalid JSON constant"):
+            compare_receipts(receipt, receipt)

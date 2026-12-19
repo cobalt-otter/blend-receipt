@@ -4,6 +4,8 @@ from collections import Counter, defaultdict
 import json
 import stat
 
+from .inventory import parse_json
+
 
 MAX_RECEIPT_BYTES = 64 * 1024 * 1024
 MAX_ROWS = 100_000
@@ -17,7 +19,7 @@ def _load(path):
     if len(raw) > MAX_RECEIPT_BYTES:
         raise ValueError("Receipt exceeds the 64 MiB comparison limit")
     try:
-        doc = json.loads(raw.decode("utf-8-sig"))
+        doc = parse_json(raw)
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"Invalid receipt JSON: {exc}") from exc
     if not isinstance(doc, dict) or type(doc.get("schema_version")) is not int or doc["schema_version"] not in (1, 2):

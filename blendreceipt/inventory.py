@@ -173,6 +173,16 @@ def _check_sha256(declaration, label):
     return digest.lower()
 
 
+def parse_json(raw):
+    """Decode inventories and receipts with the same JSON validation rules."""
+    return json.loads(
+        raw.decode("utf-8-sig"),
+        object_pairs_hook=_unique_object,
+        parse_constant=_invalid_constant,
+        parse_int=_parse_integer,
+    )
+
+
 def load_document(package, path):
     """Read one bounded UTF-8 JSON document from a package or compatible reader."""
     path = normalize_package_path(path, "Inventory path")
@@ -185,12 +195,7 @@ def load_document(package, path):
     if len(raw) > JSON_LIMIT:
         raise ValueError(too_large)
     try:
-        document = json.loads(
-            raw.decode("utf-8-sig"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_invalid_constant,
-            parse_int=_parse_integer,
-        )
+        document = parse_json(raw)
     except (ValueError, RecursionError) as error:
         raise ValueError(f"Invalid JSON in {path}: {error}") from error
     _schema_version(document, path)
