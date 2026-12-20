@@ -272,6 +272,17 @@ class PrepareTests(unittest.TestCase):
         self.assertIn("collision", result.stderr.lower())
         self.assertFalse(self.output.exists())
 
+    def test_demo_reports_unicode_destination_on_legacy_stdout(self):
+        script = PROJECT_ROOT / "examples" / "make_v1_demo.py"
+        destination = self.root / "发送 方"
+        result = subprocess.run(
+            [sys.executable, str(script), str(destination)], cwd=self.root,
+            capture_output=True, timeout=30, env={**os.environ, "PYTHONIOENCODING": "cp1252:strict"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(destination), result.stdout.decode("utf-8"))
+        self.assertTrue((destination / "scenes/workshop.blend").is_file())
+
     def test_demo_generates_repeatable_assets_and_verifies_through_the_cli(self):
         script = PROJECT_ROOT / "examples" / "make_v1_demo.py"
         first = self.root / "demo"

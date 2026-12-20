@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
 
 SCENE = "scenes/workshop.blend"
@@ -109,6 +110,8 @@ def main():
         parser.error("choose a new directory for the demo")
     except OSError as error:
         parser.error(str(error))
+    # A legacy output encoding must not turn a completed demo into a failed command.
+    sys.stdout.reconfigure(encoding=None if sys.stdout.isatty() else "utf-8", errors="backslashreplace")
     print(f"Created the synthetic workshop delivery in {args.destination}")
 
 
