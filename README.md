@@ -21,7 +21,7 @@ python3 -m blendreceipt gui --lang zh-CN
 
 **Recipient / 接收者** — Choose a ZIP or unpacked delivery folder in the GUI, or run `blendreceipt verify SOURCE`. With no output flags, JSON goes to stdout. `--progress` sends phase updates to stderr. `--html FILE --open` opens a new report in your default browser. The HTML works offline. If Tk or a display is unavailable, use the same commands in a terminal. [Viewer and CSV guide](docs/VIEWER.md)
 
-**Compare revisions / 比较版本** — Save a JSON receipt for each version, then run `blendreceipt diff before.json after.json`. The result groups added, removed and changed rows, counts exact matches and reports inventory/probe metadata changes. Keys include asset kind, owning blend, enumerated group and original path. Duplicates are matched by content before pairing differences. A file with no measured checksum can only be compared using the available evidence.
+**Compare revisions / 比较版本** — Save a JSON receipt for each version, then run `blendreceipt diff before.json after.json`. Add `--markdown NEW_FILE.md` (or `--json NEW_FILE.json`) to write a bounded, human-readable summary or machine JSON to a new file; the two options are mutually exclusive and omitting both still prints JSON to stdout. The result groups added, removed and changed rows, counts exact matches and reports inventory/probe/overall/counts metadata changes. Keys include asset kind, owning blend, enumerated group and original path. Duplicates are matched by content before pairing differences. A file with no measured checksum can only be compared using the available evidence.
 
 ## Evidence and exit codes
 

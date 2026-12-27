@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 import json
+import os
 import stat
 
 from .inventory import parse_json
@@ -12,10 +13,21 @@ MAX_ROWS = 100_000
 
 
 def _load(path):
-    if not stat.S_ISREG(path.stat().st_mode):
-        raise ValueError("Receipt must be a regular JSON file")
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_RECEIPT_BYTES + 1)
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise ValueError(f"Cannot open receipt safely: {exc.strerror or exc}") from exc
+    try:
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Receipt must be a regular JSON file")
+            if info.st_size > MAX_RECEIPT_BYTES:
+                raise ValueError("Receipt exceeds the 64 MiB comparison limit")
+            raw = stream.read(MAX_RECEIPT_BYTES + 1)
+    except BaseException:
+        raise
     if len(raw) > MAX_RECEIPT_BYTES:
         raise ValueError("Receipt exceeds the 64 MiB comparison limit")
     try:
@@ -67,7 +79,68 @@ def compare_receipts(before, after):
         result["changed"].extend({"before": a, "after": b} for a, b in zip(previous, current))
         result["added"].extend(current[matched:])
         result["removed"].extend(previous[matched:])
-    for field in ("inventory_completeness", "warnings", "probe", "scene"):
+    for field in ("inventory_completeness", "warnings", "probe", "scene", "overall", "counts"):
         if old.get(field) != new.get(field):
             result["metadata_changes"][field] = {"before": old.get(field), "after": new.get(field)}
     return result
+
+
+def _markdown_cell(value):
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    value = value.replace("|", "\\|").replace("`", "\\`")
+    return value.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
+def render_markdown(diff, max_items=200):
+    """Render a bounded, human-readable summary without changing the JSON diff."""
+    if type(max_items) is not int or max_items < 1:
+        raise ValueError("max_items must be a positive integer")
+
+    lines = [
+        "# BlendReceipt diff",
+        "",
+        f"- Unchanged checks: {diff['unchanged_count']}",
+        f"- Added checks: {len(diff['added'])}",
+        f"- Removed checks: {len(diff['removed'])}",
+        f"- Changed checks: {len(diff['changed'])}",
+        "",
+        "## Metadata changes",
+        "",
+    ]
+    metadata = diff.get("metadata_changes", {})
+    if metadata:
+        lines.extend(["| Field | Before | After |", "| --- | --- | --- |"])
+        for key in sorted(metadata):
+            item = metadata[key]
+            lines.append(f"| {_markdown_cell(key)} | {_markdown_cell(item.get('before'))} | {_markdown_cell(item.get('after'))} |")
+    else:
+        lines.append("No metadata changes.")
+
+    sections = (("Added", "added"), ("Removed", "removed"))
+    for title, key in sections:
+        rows = diff[key]
+        lines.extend(["", f"## {title} ({len(rows)})", ""])
+        shown = rows[:max_items]
+        for row in shown:
+            label = row.get("path") or row.get("declared", "")
+            lines.append(f"- `{_markdown_cell(row.get('kind', ''))}` {_markdown_cell(label)} — {_markdown_cell(row.get('status', ''))}")
+        if not shown:
+            lines.append("None.")
+        elif len(rows) > len(shown):
+            lines.append(f"- … {len(rows) - len(shown)} more omitted from this summary")
+
+    changes = diff["changed"]
+    lines.extend(["", f"## Changed ({len(changes)})", ""])
+    if changes:
+        lines.extend(["| Kind | Path | Before status | After status |", "| --- | --- | --- | --- |"])
+        for item in changes[:max_items]:
+            before, after = item["before"], item["after"]
+            lines.append(f"| {_markdown_cell(before.get('kind', ''))} | {_markdown_cell(before.get('path') or before.get('declared', ''))} "
+                         f"| {_markdown_cell(before.get('status', ''))} | {_markdown_cell(after.get('status', ''))} |")
+        if len(changes) > max_items:
+            lines.append(f"\n… {len(changes) - max_items} more changed checks omitted from this summary")
+    else:
+        lines.append("None.")
+    return "\n".join(lines) + "\n"
