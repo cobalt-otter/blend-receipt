@@ -17,6 +17,7 @@ def _json(data):
 
 def write_reports(sources, outputs):
     """Create output files together and never overwrite an input or existing file."""
+    outputs = list(outputs)
     roots = [(source.resolve(), source.is_dir()) for source in sources]
     resolved = set()
     for path, _ in outputs:
@@ -31,6 +32,8 @@ def write_reports(sources, outputs):
             raise ValueError(f"Report already exists: {path.name}")
         resolved.add(target)
 
+    use_dir_fd = os.name == "posix" and os.open in os.supports_dir_fd and os.unlink in os.supports_dir_fd
+
     def discard_created(path, identity):
         try:
             if os.path.samestat(identity, path.lstat()):
@@ -38,11 +41,39 @@ def write_reports(sources, outputs):
         except FileNotFoundError:
             pass
 
+    def discard_created_at(dfd, name, identity):
+        try:
+            info = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if os.path.samestat(identity, info):
+                os.unlink(name, dir_fd=dfd)
+        except FileNotFoundError:
+            pass
+
+    dflags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     with ExitStack() as rollback:
         for path, content in outputs:
-            with path.open("x", encoding="utf-8", newline="") as stream:
-                rollback.callback(discard_created, path, os.fstat(stream.fileno()))
-                stream.write(content)
+            if use_dir_fd:
+                parent = path.resolve().parent
+                name = path.name
+                if not name or name in (".", "..") or "/" in name:
+                    raise ValueError("Invalid report filename")
+                dfd = os.open(parent, dflags)
+                rollback.callback(os.close, dfd)
+                opened_dir = os.fstat(dfd)
+                named_dir = parent.stat()
+                if (opened_dir.st_dev, opened_dir.st_ino) != (named_dir.st_dev, named_dir.st_ino):
+                    raise OSError("Report directory changed during creation")
+                fflags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(name, fflags, 0o666, dir_fd=dfd)
+                stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
+                identity = os.fstat(stream.fileno())
+                rollback.callback(discard_created_at, dfd, name, identity)
+                with stream:
+                    stream.write(content)
+            else:
+                with path.open("x", encoding="utf-8", newline="") as stream:
+                    rollback.callback(discard_created, path, os.fstat(stream.fileno()))
+                    stream.write(content)
         rollback.pop_all()
 
 
@@ -85,19 +116,25 @@ def _verify(args):
         print(f"Finished: {report['overall']} ({len(findings)} findings)", file=sys.stderr)
     if args.open and not webbrowser.open(args.html.resolve().as_uri()):
         print(f"Open the saved HTML report in a browser: {args.html}", file=sys.stderr)
-    return int(failed)
+    if failed or (args.fail_on_review and report["overall"] == "review"):
+        return 1
+    return 0
 
 
 def _diff(args):
-    from .compare import compare_receipts
+    from .compare import compare_receipts, render_markdown
 
     result = compare_receipts(args.before, args.after)
-    payload = _json(result)
-    if args.json:
-        write_reports([args.before, args.after], [(args.json, payload)])
+    changed = bool(result["added"] or result["removed"] or result["changed"] or result["metadata_changes"])
+    if args.markdown:
+        write_reports([args.before, args.after], [(args.markdown, render_markdown(result))])
     else:
-        sys.stdout.write(payload)
-    return int(bool(result["added"] or result["removed"] or result["changed"] or result["metadata_changes"]))
+        payload = _json(result)
+        if args.json:
+            write_reports([args.before, args.after], [(args.json, payload)])
+        else:
+            sys.stdout.write(payload)
+    return int(changed)
 
 
 def main(argv=None):
@@ -121,11 +158,15 @@ def main(argv=None):
     verify.add_argument("--lang", choices=("en", "zh-CN"), default="en", help="HTML interface language")
     verify.add_argument("--open", action="store_true", help="open the new HTML report in your browser")
     verify.add_argument("--progress", action="store_true", help="write progress to stderr")
+    verify.add_argument("--fail-on-review", action="store_true",
+                        help="return exit code 1 also when overall is review")
     verify.add_argument("--blender", metavar="EXECUTABLE", help="open a trusted synthetic unpacked scene in local Blender")
     diff = commands.add_parser("diff", help="compare two JSON receipts / 比较回执")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
-    diff.add_argument("--json", type=Path, metavar="FILE", help="save differences to a new JSON file")
+    diff_formats = diff.add_mutually_exclusive_group()
+    diff_formats.add_argument("--json", type=Path, metavar="FILE", help="save differences to a new JSON file")
+    diff_formats.add_argument("--markdown", type=Path, metavar="FILE", help="save a new Markdown diff summary")
     gui = commands.add_parser("gui", help="open the local graphical chooser / 打开图形选择器")
     gui.add_argument("--lang", choices=("en", "zh-CN"), default="en")
     if args and args[0] not in ("prepare", "verify", "diff", "gui", "-h", "--help", "--version"):

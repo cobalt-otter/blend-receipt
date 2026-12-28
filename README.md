@@ -21,7 +21,7 @@ python3 -m blendreceipt gui --lang zh-CN
 
 **Recipient / 接收者** — Choose a ZIP or unpacked delivery folder in the GUI, or run `blendreceipt verify SOURCE`. With no output flags, JSON goes to stdout. `--progress` sends phase updates to stderr. `--html FILE --open` opens a new report in your default browser. The HTML works offline. If Tk or a display is unavailable, use the same commands in a terminal. [Viewer and CSV guide](docs/VIEWER.md)
 
-**Compare revisions / 比较版本** — Save a JSON receipt for each version, then run `blendreceipt diff before.json after.json`. The result groups added, removed and changed rows, counts exact matches and reports inventory/probe metadata changes. Keys include asset kind, owning blend, enumerated group and original path. Duplicates are matched by content before pairing differences. A file with no measured checksum can only be compared using the available evidence.
+**Compare revisions / 比较版本** — Save a JSON receipt for each version, then run `blendreceipt diff before.json after.json`. Add `--markdown NEW_FILE.md` (or `--json NEW_FILE.json`) to write a bounded, human-readable summary or machine JSON to a new file; the two options are mutually exclusive and omitting both still prints JSON to stdout. The result groups added, removed and changed rows, counts exact matches and reports inventory/probe/overall/counts metadata changes. Keys include asset kind, owning blend, enumerated group and original path. Duplicates are matched by content before pairing differences. A file with no measured checksum can only be compared using the available evidence.
 
 ## Evidence and exit codes
 
@@ -32,7 +32,7 @@ python3 -m blendreceipt gui --lang zh-CN
 | `missing` | An exact package file is unavailable or the declaration points outside the package. |
 | `mismatch` | Observed bytes or scene metadata disagree with the declaration. |
 
-A required missing or mismatched row makes the overall receipt `fail` and returns exit 1. Optional findings, unknown inventory coverage, unverified claims and portability warnings yield `review` unless a required failure takes priority. `pass` requires complete coverage as declared and verified rows. A successfully generated `pass` or `review` returns 0. Bad input or an output error returns 2. A diff returns 0 for identical evidence, 1 for differences and 2 for invalid input. Preserve JSON for machine comparisons and use HTML for a human handoff. Receipts retain raw names and paths from the sender; review them before sharing externally.
+A required missing or mismatched row makes the overall receipt `fail` and returns exit 1. Optional findings, unknown inventory coverage, unverified claims and portability warnings yield `review` unless a required failure takes priority. `pass` requires complete coverage as declared and verified rows. A successfully generated `pass` or `review` returns 0 by default; pass `--fail-on-review` to also return 1 on `review` in strict CI gates. Bad input or an output error returns 2. A diff returns 0 for identical evidence, 1 for differences and 2 for invalid input. Preserve JSON for machine comparisons and use HTML for a human handoff. Receipts retain raw names and paths from the sender; review them before sharing externally.
 
 ### v0.1 compatibility
 
