@@ -2,6 +2,8 @@
 
 ## 1.1.0
 
+- Round 2: Added opt-in `blendreceipt verify --fail-on-review` so CI can reject `overall == "review"` with exit 1; default verify exit codes remain unchanged.
+
 - Added `blendreceipt diff --markdown FILE` for a bounded, escaped Markdown summary of added, removed and changed checks and metadata changes, mutually exclusive with `--json` and preserving diff exit codes.
 - Receipt comparison now also reports `overall` and `counts` changes in `metadata_changes` and opens receipt files atomically with non-following, non-blocking descriptor checks.
 - Report output creation on POSIX uses directory file descriptors and `O_NOFOLLOW`/`O_EXCL` with rollback scoped to files created by the run.

@@ -116,7 +116,9 @@ def _verify(args):
         print(f"Finished: {report['overall']} ({len(findings)} findings)", file=sys.stderr)
     if args.open and not webbrowser.open(args.html.resolve().as_uri()):
         print(f"Open the saved HTML report in a browser: {args.html}", file=sys.stderr)
-    return int(failed)
+    if failed or (args.fail_on_review and report["overall"] == "review"):
+        return 1
+    return 0
 
 
 def _diff(args):
@@ -156,6 +158,8 @@ def main(argv=None):
     verify.add_argument("--lang", choices=("en", "zh-CN"), default="en", help="HTML interface language")
     verify.add_argument("--open", action="store_true", help="open the new HTML report in your browser")
     verify.add_argument("--progress", action="store_true", help="write progress to stderr")
+    verify.add_argument("--fail-on-review", action="store_true",
+                        help="return exit code 1 also when overall is review")
     verify.add_argument("--blender", metavar="EXECUTABLE", help="open a trusted synthetic unpacked scene in local Blender")
     diff = commands.add_parser("diff", help="compare two JSON receipts / 比较回执")
     diff.add_argument("before", type=Path)

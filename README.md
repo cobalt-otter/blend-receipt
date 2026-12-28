@@ -32,7 +32,7 @@ python3 -m blendreceipt gui --lang zh-CN
 | `missing` | An exact package file is unavailable or the declaration points outside the package. |
 | `mismatch` | Observed bytes or scene metadata disagree with the declaration. |
 
-A required missing or mismatched row makes the overall receipt `fail` and returns exit 1. Optional findings, unknown inventory coverage, unverified claims and portability warnings yield `review` unless a required failure takes priority. `pass` requires complete coverage as declared and verified rows. A successfully generated `pass` or `review` returns 0. Bad input or an output error returns 2. A diff returns 0 for identical evidence, 1 for differences and 2 for invalid input. Preserve JSON for machine comparisons and use HTML for a human handoff. Receipts retain raw names and paths from the sender; review them before sharing externally.
+A required missing or mismatched row makes the overall receipt `fail` and returns exit 1. Optional findings, unknown inventory coverage, unverified claims and portability warnings yield `review` unless a required failure takes priority. `pass` requires complete coverage as declared and verified rows. A successfully generated `pass` or `review` returns 0 by default; pass `--fail-on-review` to also return 1 on `review` in strict CI gates. Bad input or an output error returns 2. A diff returns 0 for identical evidence, 1 for differences and 2 for invalid input. Preserve JSON for machine comparisons and use HTML for a human handoff. Receipts retain raw names and paths from the sender; review them before sharing externally.
 
 ### v0.1 compatibility
 
